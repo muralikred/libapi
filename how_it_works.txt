@@ -1,0 +1,217 @@
+================================================================================
+  PHP REST API - How It Works: Application Lifecycle Explained
+================================================================================
+
+This document explains what happens from the moment the server starts to when a
+client receives a response. It covers three phases:
+
+  1. Application Startup
+  2. Configuration Loading
+  3. Request / Response Lifecycle
+
+================================================================================
+PHASE 1: APPLICATION STARTUP (php artisan serve)
+================================================================================
+
+When you run "php artisan serve", the following happens:
+
+STEP 1 - PHP Built-in Web Server Starts
+  - PHP spins up a lightweight HTTP server on 127.0.0.1:8000.
+  - In production (Nginx/Apache), the web server itself is already running and
+    just invokes PHP for dynamic file requests.
+
+STEP 2 - Entry Point: /public/index.php
+  - Every single HTTP request lands here first. There is no other entry point.
+  - This is why "web root" must always point to the /public folder (important
+    for Nginx and Azure deployment).
+  - Responsibilities of index.php:
+      a) Loads Composer's autoloader (vendor/autoload.php) so all classes
+         (Controllers, Services, Models, etc.) can be found dynamically.
+      b) Loads the Application and Kernel from bootstrap/.
+
+STEP 3 - Bootstrap/app.php is Loaded
+  - This is the application "bootloader". For this project it:
+      a) Registers the middleware aliases (e.g., 'role' => RoleMiddleware::class).
+      b) Registers exception renderers (the global API error handler you see).
+      c) Wires up the HTTP kernel, routes, and console commands.
+
+STEP 4 - Service Container Boots
+  - Laravel's IoC (Inversion of Control) Container is initialized.
+  - All Service Providers are registered and booted. Providers are listed in
+    bootstrap/providers.php. They teach the container HOW to build objects.
+  - Example: AppServiceProvider binds BookRepositoryInterface =>
+    BookRepository. This is how Dependency Injection works automatically.
+
+================================================================================
+PHASE 2: CONFIGURATION LOADING
+================================================================================
+
+Laravel does NOT read config files one by one on every request in production.
+Here is how it actually works:
+
+HOW CONFIGS ARE READ:
+
+  1. .env File (Environment File)
+     - Located at the project root. Never committed to Git.
+     - Contains environment-specific values: DB_HOST, APP_KEY, JWT_SECRET, etc.
+     - Read ONCE when the app boots using the "vlucas/phpdotenv" library.
+     - Values are stored in PHP's $_ENV superglobal and accessible via env().
+
+  2. config/ Directory
+     - Each file (config/auth.php, config/database.php, config/jwt.php, etc.)
+       reads values from .env using the env() helper and sets defaults.
+     - Example inside config/auth.php:
+           'defaults' => ['guard' => env('AUTH_GUARD', 'api')]
+     - These are accessed in the app via the config() helper:
+           config('auth.defaults.guard') => returns 'api'
+
+  3. Configuration Caching (Production Optimization)
+     - In production, you run: php artisan config:cache
+     - This merges ALL config files into one compiled file at
+       bootstrap/cache/config.php so .env is NOT re-read on every request.
+       This significantly speeds up the application.
+
+KEY CONFIG FILES IN THIS PROJECT:
+  - .env               => Raw environment values (DB, JWT, APP_KEY, etc.)
+  - config/auth.php    => JWT guard setup, default guard = 'api'
+  - config/jwt.php     => JWT token TTL, secret key, algorithm
+  - config/database.php=> MySQL connection settings
+  - config/logging.php => Log channels (single file, daily, slack, etc.)
+
+================================================================================
+PHASE 3: REQUEST / RESPONSE LIFECYCLE
+================================================================================
+
+Let's trace a real example: GET http://127.0.0.1:8000/api/books?page=1
+
+STEP 1 - Request Received
+  - PHP receives the HTTP request and passes it to Laravel.
+  - Laravel creates an Illuminate\Http\Request object containing all headers,
+    query params, body, and the currently authenticated user (once resolved).
+
+STEP 2 - Global Middleware Pipeline (runs before every request)
+  - The request is passed through a pipeline of global middleware, such as:
+      * TrustProxies: Handles load balancer proxy headers.
+      * HandleCors: Adds Access-Control headers for cross-origin requests.
+      * ValidatePostSize: Rejects oversized request bodies.
+
+STEP 3 - Route Matching (routes/api.php)
+  - Laravel's router reads routes/api.php to match the incoming URL.
+  - For our example, it matches:
+        Route::get('books', [BookController::class, 'index'])
+  - The router identifies which Controller and method should handle this request.
+
+STEP 4 - Route Middleware Execution (runs for matched routes)
+  - If the route is inside a middleware group, those run next:
+
+      a) auth:api (JWT Authentication Middleware)
+         - Reads the "Authorization: Bearer <token>" header.
+         - The JWT guard (config/auth.php) decodes and validates the token.
+         - If valid, the authenticated User is bound to the request.
+         - If invalid or missing, an AuthenticationException is thrown, which
+           our global handler catches and returns: {"status": "fail", "message":
+           "Unauthenticated."} with HTTP 401.
+
+      b) role:sysadmin,librarian (Custom RoleMiddleware)
+         - Checks request->user()->role->name against allowed roles.
+         - Denies with 403 if the user's role doesn't match.
+
+STEP 5 - Controller is Invoked
+  - Laravel's Service Container auto-injects dependencies into the Controller:
+      BookController -> BookServiceInterface -> BookService (resolved via IoC)
+                     -> BookRepositoryInterface -> BookRepository (resolved via IoC)
+  - The controller method (index) is called.
+
+STEP 6 - Service Layer
+  - BookController calls: $this->bookService->getPaginatedBooks($perPage)
+  - BookService (business logic layer) calls: $this->bookRepository->paginate($perPage)
+  - No database logic sits in Controllers or Services — it's in Repositories.
+
+STEP 7 - Repository & Eloquent ORM
+  - BookRepository calls: $this->model->paginate($perPage)
+  - Eloquent builds and executes the SQL:
+        SELECT * FROM books LIMIT 5 OFFSET 0
+  - Returns a LengthAwarePaginator object (not just a plain array).
+
+STEP 8 - Response Construction
+  - The paginator is passed back to BookController.
+  - Controller calls BaseController::sendPaginatedResponse() which formats it
+    into a consistent JSON structure:
+        {
+            "status": "success",    (via sendResponse)
+            "data": [...],          (the actual book records)
+            "meta": {
+                "current_page": 1,
+                "total": 10,
+                "per_page": 5,
+                ...
+            },
+            "links": { "next": "...", "prev": null }
+        }
+  - An Illuminate\Http\JsonResponse is returned.
+
+STEP 9 - Response Sent to Client
+  - The JsonResponse travels back through the same middleware pipeline (for
+    any post-processing), and the HTTP response is sent to the client with:
+        Status: 200 OK
+        Content-Type: application/json
+
+================================================================================
+EXCEPTION HANDLING (At Any Step Above)
+================================================================================
+
+If anything throws an exception at ANY step above:
+
+  1. Laravel's Exception Handler in bootstrap/app.php catches it.
+  2. For API routes (api/*), our GLOBAL handler determines the status code:
+       - AuthenticationException  => 401 Unauthenticated
+       - NotFoundHttpException    => 404 Resource not found
+       - ModelNotFoundException   => 404 Record not found
+       - ValidationException      => 422 Validation Error (with field details)
+       - Any other Throwable      => 500 Internal Server Error
+  3. ALL exceptions are automatically logged to: storage/logs/laravel.log
+  4. In debug mode (APP_DEBUG=true), the 500 response also includes a 'debug'
+     section with the exception class, file, and line number.
+
+================================================================================
+SUMMARY DIAGRAM
+================================================================================
+
+  CLIENT
+    |
+    | HTTP Request
+    v
+  /public/index.php         <= ONLY entry point
+    |
+    v
+  Bootstrap / App Boot      <= bootstrap/app.php, Providers, IoC Container
+    |
+    v
+  Config Reading            <= .env -> config/*.php -> config() helper
+    |
+    v
+  Global Middleware          <= CORS, Proxy, PostSize, etc.
+    |
+    v
+  Route Matching             <= routes/api.php
+    |
+    v
+  Route Middleware           <= auth:api (JWT), role:sysadmin (RBAC)
+    |
+    v
+  Controller                 <= BookController::index()
+    |
+    v
+  Service Layer              <= BookService::getPaginatedBooks()
+    |
+    v
+  Repository / Eloquent     <= BookRepository::paginate() => SQL Query
+    |
+    v
+  Response Builder           <= BaseController::sendPaginatedResponse()
+    |
+    | HTTP Response (JSON)
+    v
+  CLIENT
+
+================================================================================

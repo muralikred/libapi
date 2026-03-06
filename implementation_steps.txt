@@ -1,0 +1,34 @@
+LIBRARY MANAGEMENT SYSTEM REST API - IMPLEMENTATION STEPS
+
+1.  Project Discovery: Identified local PHP installation at C:\xampp\php\php.exe.
+2.  Composer Setup: Downloaded and installed composer.phar to the project root.
+3.  Laravel Initialization: Created a new Laravel project using "php composer.phar create-project laravel/laravel library-api" and moved all files to the root directory.
+4.  Database Configuration: Updated .env to use MySQL 'library_poc' database with password 'test'.
+5.  JWT Installation: Installed 'tymon/jwt-auth' for secure token-based authentication.
+6.  JWT Configuration: Published JWT config, generated secret key, and configured config/auth.php to use the 'api' guard with the 'jwt' driver.
+7.  Model Updates: Modified User model to implement JWTSubject interface.
+8.  Layered Architecture Setup: Created the following directory structure:
+    - app/Contracts (Interfaces)
+    - app/Services (Business Logic)
+    - app/Repositories (Data Access)
+    - app/Http/Controllers/Api (API Endpoints)
+    - app/Enums (Constants/Status codes)
+    - app/Constants (App-wide constants)
+9.  Base Layer Implementation: Created BaseController, BaseService, BaseRepository, and their corresponding interfaces to ensure standardized JSON responses and reusable CRUD operations.
+10. System Definitions: Created Enums (BookStatus, UserRole, BorrowStatus) and AppConstants (Pagination, Dates).
+11. Database Migrations: 
+    - Created 'books' table with soft deletes and ISBN unique constraint.
+    - Created 'borrow_records' table with foreign keys to users and books.
+12. Migration Execution: Ran "php artisan migrate:fresh" to ensure clean schema sync.
+13. Auth Module Implementation: 
+    - Created AuthServiceInterface, AuthService, and AuthController.
+    - Implemented Register, Login (JWT), Logout, Refresh Token, and Me profile methods.
+14. Books Module Implementation:
+    - Created BookRepository, BookService, and BookController.
+    - Implemented full CRUD, soft deletes, and a search endpoint.
+15. Borrowing Module Implementation:
+    - Created BorrowRepository, BorrowService, and BorrowController.
+    - Implemented logic for borrowing books (checking availability), returning books, and viewing personal borrow history.
+16. Dependency Injection: Created ServiceServiceProvider to bind all Interfaces to their Implementations and registered it in bootstrap/providers.php.
+17. Route Definitions: Defined all API endpoints in routes/api.php using JWT middleware for protected routes.
+18. Health Check: Implemented HealthCheckController for the initial "API is up and running" verification.
