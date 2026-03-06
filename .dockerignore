@@ -1,0 +1,11 @@
+/vendor
+/storage/*.key
+/.env
+/.phpunit.result.cache
+/public/storage
+/node_modules
+.git
+.env*
+docker-compose.yml
+.dockerignore
+Dockerfile
